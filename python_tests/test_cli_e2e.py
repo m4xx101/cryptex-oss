@@ -8,12 +8,13 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def run_cli(*args: str, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+def run_cli(*args: str, input_text: str | None = None, entrypoint: str = "cryptex-cli") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["uv", "run", "cryptex-cli", *args],
+        ["uv", "run", entrypoint, *args],
         cwd=PROJECT_ROOT,
         input=input_text,
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )
@@ -112,3 +113,33 @@ def test_slash_command_supports_inspect() -> None:
     process = run_cli("/inspect", "caesar", "--json")
     payload = parse_json_output(process)
     assert payload["key"] == "caesar"
+
+
+def test_unicode_transform_round_trip() -> None:
+    encoded = run_cli("encode", "--transform", "fullwidth", "--text", "Hello 123")
+    assert encoded.returncode == 0, encoded.stderr
+    assert encoded.stdout.strip() == "Ｈｅｌｌｏ\u3000１２３"
+
+    decoded = run_cli("decode", "--transform", "fullwidth", "--text", encoded.stdout.strip())
+    assert decoded.returncode == 0, decoded.stderr
+    assert decoded.stdout.strip() == "Hello 123"
+
+
+def test_emoji_speak_and_randomizer_run_without_legacy_missing_globals() -> None:
+    emoji_proc = run_cli("encode", "--transform", "emoji_speak", "--text", "happy dog 7")
+    assert emoji_proc.returncode == 0, emoji_proc.stderr
+    assert emoji_proc.stderr.strip() == ""
+    assert "7️⃣" in emoji_proc.stdout
+    assert emoji_proc.stdout.strip() != "happy dog 7️⃣"
+
+    random_proc = run_cli("encode", "--transform", "randomizer", "--text", "Attack at dawn")
+    assert random_proc.returncode == 0, random_proc.stderr
+    assert random_proc.stderr.strip() == ""
+    assert len(random_proc.stdout.strip()) > 0
+
+
+def test_cryptex_entrypoint_alias_remains_supported() -> None:
+    process = run_cli("list", "--json", entrypoint="cryptex")
+    payload = parse_json_output(process)
+    assert len(payload) >= 150
+

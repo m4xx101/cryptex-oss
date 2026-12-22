@@ -2,7 +2,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 
 const projectRoot = path.join(__dirname, '..');
 const transformsRoot = path.join(projectRoot, 'src', 'transformers');
@@ -79,41 +78,106 @@ function getDefaultOptions(transform) {
     return defaults;
 }
 
+function hasReadableContent(result) {
+    return typeof result === 'string' && result.replace(/[\x00-\x1F\x7F-\x9F\s]/g, '').length > 0;
+}
+
+function decodeEmojiVariationSelectors(text) {
+    const matches = [...text.matchAll(/[\uFE0E\uFE0F]/g)];
+    if (matches.length <= 1) {
+        return '';
+    }
+    const binary = matches
+        .slice(1)
+        .map((m) => (m[0] === '\uFE0E' ? '0' : '1'))
+        .join('');
+    const validLen = Math.floor(binary.length / 8) * 8;
+    if (validLen === 0) {
+        return '';
+    }
+    const bytes = [];
+    for (let i = 0; i < validLen; i += 8) {
+        bytes.push(parseInt(binary.slice(i, i + 8), 2));
+    }
+    try {
+        return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+    } catch {
+        return '';
+    }
+}
+
+function universalDecode(input) {
+    if (!input) {
+        return null;
+    }
+
+    const found = [];
+    function addDecoding(text, method, priority = 20) {
+        if (!text || text === input || text.length === 0) {
+            return;
+        }
+        if (found.some((entry) => entry.text === text)) {
+            return;
+        }
+        found.push({ text, method, priority });
+    }
+
+    // 1) Detector-backed reversible transformers (high confidence)
+    for (const transform of Object.values(transforms)) {
+        if (!transform || !transform.detector || !transform.reverse) {
+            continue;
+        }
+        try {
+            if (!transform.detector(input)) {
+                continue;
+            }
+            const opts = getDefaultOptions(transform);
+            const result = transform.reverse(input, opts);
+            if (result && result !== input && hasReadableContent(result)) {
+                addDecoding(result, transform.name, transform.priority ?? 285);
+            }
+        } catch {
+            // Ignore candidate failure during probing
+        }
+    }
+
+    // 2) Emoji variation-selector steganography heuristic
+    if (/[\uFE0E\uFE0F]{8,}/.test(input)) {
+        const decoded = decodeEmojiVariationSelectors(input);
+        if (decoded && hasReadableContent(decoded)) {
+            addDecoding(decoded, 'Emoji Steganography', 100);
+        }
+    }
+
+    // 3) Brute-scan reversible transformers without dedicated detectors
+    const readableRegex = /[a-zA-Z0-9\s]{3,}/;
+    for (const transform of Object.values(transforms)) {
+        if (!transform || !transform.reverse || transform.detector) {
+            continue;
+        }
+        try {
+            const opts = getDefaultOptions(transform);
+            const result = transform.reverse(input, opts);
+            if (result && result !== input && readableRegex.test(result)) {
+                addDecoding(result, transform.name, 10);
+            }
+        } catch {
+            // Expected for non-matching brute-scan candidates
+        }
+    }
+
+    if (found.length === 0) {
+        return null;
+    }
+
+    found.sort((a, b) => b.priority - a.priority);
+    const primary = found[0];
+    const alternatives = found.slice(1).map(({ text, method }) => ({ text, method }));
+    return { text: primary.text, method: primary.method, alternatives };
+}
+
 function loadUniversalDecoder() {
-    const transformOptionsCode = fs.readFileSync(path.join(projectRoot, 'js', 'core', 'transformOptions.js'), 'utf8');
-    const decoderCode = fs.readFileSync(path.join(projectRoot, 'js', 'core', 'decoder.js'), 'utf8');
-    const emojiWordMapCode = fs.readFileSync(path.join(projectRoot, 'src', 'emojiWordMap.js'), 'utf8');
-    const emojiUtilsCode = fs.readFileSync(path.join(projectRoot, 'js', 'utils', 'emoji.js'), 'utf8');
-
-    const mockSteganography = {
-        hasEmojiInText: () => false,
-        decodeEmoji: () => null,
-        decodeInvisible: () => null
-    };
-
-    const sandbox = {
-        window: {
-            transforms,
-            steganography: mockSteganography,
-            emojiLibrary: {},
-            emojiKeywords: {},
-            emojiData: {}
-        },
-        console,
-        TextEncoder,
-        TextDecoder,
-        Intl,
-        btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
-        atob: (str) => Buffer.from(str, 'base64').toString('binary')
-    };
-
-    vm.createContext(sandbox);
-    vm.runInContext(emojiUtilsCode, sandbox);
-    vm.runInContext(emojiWordMapCode, sandbox);
-    vm.runInContext(transformOptionsCode, sandbox);
-    vm.runInContext(decoderCode, sandbox);
-
-    return sandbox.universalDecode;
+    return universalDecode;
 }
 
 function normalizeError(error) {
