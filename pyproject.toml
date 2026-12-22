@@ -12,6 +12,7 @@ dependencies = []
 
 [project.scripts]
 cryptex = "cryptex_cli.cli:main"
+cryptex-cli = "cryptex_cli.cli:main"
 
 [dependency-groups]
 dev = [

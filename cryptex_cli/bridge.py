@@ -23,6 +23,7 @@ def _run_bridge(payload: dict[str, Any]) -> dict[str, Any]:
         ["node", str(BRIDGE_PATH)],
         input=json.dumps(payload),
         text=True,
+        encoding="utf-8",
         capture_output=True,
         cwd=PROJECT_ROOT,
         check=False,
@@ -133,7 +134,13 @@ def auto_decode(text: str) -> dict[str, Any] | None:
 
 
 def ensure_node_available() -> None:
-    process = subprocess.run(["node", "--version"], capture_output=True, text=True, check=False)
+    process = subprocess.run(
+        ["node", "--version"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
     if process.returncode != 0:
         raise BridgeError("Node.js is required to run the Cryptex CLI")
 

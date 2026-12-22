@@ -33,25 +33,32 @@ function loadBaseTransformer() {
     return BaseTransformerClass;
 }
 
-// Load emojiData from emojiData.js
+// Load emoji keyword map from src/emojiWordMap.js and adapt to { [emoji]: { keywords } }
 function loadEmojiData() {
+    const wordMapPath = path.join(__dirname, '..', 'emojiWordMap.js');
+    if (!fs.existsSync(wordMapPath)) {
+        return {};
+    }
+
     try {
-        const emojiDataPath = path.join(__dirname, '..', '..', 'js', 'emojiData.js');
-        const code = fs.readFileSync(emojiDataPath, 'utf8');
-        
-        // Create a temporary window object to capture emojiData
-        const tempWindow = { emojiData: {} };
+        const code = fs.readFileSync(wordMapPath, 'utf8');
+        const tempWindow = { emojiKeywords: {} };
         const sandbox = {
             window: tempWindow,
             console: console
         };
-        
+
         vm.createContext(sandbox);
         vm.runInContext(code, sandbox);
-        
-        return tempWindow.emojiData;
-    } catch (error) {
-        console.warn('⚠️  Could not load emojiData:', error.message);
+
+        const emojiData = {};
+        for (const [emoji, keywords] of Object.entries(tempWindow.emojiKeywords || {})) {
+            if (Array.isArray(keywords)) {
+                emojiData[emoji] = { keywords };
+            }
+        }
+        return emojiData;
+    } catch {
         return {};
     }
 }
@@ -75,7 +82,8 @@ const mockWindow = {
             return Object.keys(mockWindow.emojiData || {});
         }
     },
-    emojiData: loadEmojiData()
+    emojiData: loadEmojiData(),
+    transforms: {}
 };
 
 // Create sandbox for executing transform modules
@@ -149,6 +157,7 @@ function loadAllTransforms() {
         }
     }
     
+    mockWindow.transforms = transforms;
     return transforms;
 }
 
